@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<script id="SAAS_ACCESS_GUARD_V1">
+(async function(){
+  const code=(localStorage.getItem('saas_classCode')||'').trim().toUpperCase();
+  const name=(localStorage.getItem('saas_studentName')||'').trim();
+  const fail=function(){ location.replace('/catalogo.html?access=expired'); };
+  if(!code||!name) return fail();
+  try{
+    const controller=new AbortController(); const timeout=setTimeout(()=>controller.abort(),8000);
+    const r=await fetch('/api/access/check?classCode='+encodeURIComponent(code)+'&studentName='+encodeURIComponent(name),{cache:'no-store',signal:controller.signal,headers:{Authorization:'Bearer '+(localStorage.getItem('saas_student_token')||'')}});
+    clearTimeout(timeout); const d=await r.json();
+    if(!d.allowed || (Array.isArray(d.subjects)&&d.subjects.length&&!d.subjects.includes('matematicas'))) return fail();
+    localStorage.setItem('saas_access_ok','1'); localStorage.setItem('saas_student_token',d.accessToken||localStorage.getItem('saas_student_token')||''); localStorage.setItem('saas_subjects',JSON.stringify(d.subjects||[]));
+  }catch(e){ return fail(); }
+})();
+window.saasSubmitResult=async function(result){const t=localStorage.getItem('saas_student_token')||'';if(!t)return {ok:false};const r=await fetch('/api/results',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+t},body:JSON.stringify(result||{})});return r.json();};
+</script>
+
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Matemápolis Multi</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--accent:#f472b6;--success:#22c55e;--danger:#ef4444;--text:#f8fafc;--muted:#94a3b8}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);min-height:100dvh}
+.screen{display:none;padding:12px;max-width:480px;margin:0 auto}.screen.active{display:block}
+h1{font-size:1.4rem;text-align:center;margin:6px 0;background:linear-gradient(90deg,#f472b6,#a78bfa);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.btn{display:block;width:100%;padding:13px;margin:6px 0;border:none;border-radius:12px;font-size:.95rem;font-weight:700;background:var(--accent);color:#0f172a;cursor:pointer}
+.btn:active{transform:scale(.97)}.btn:disabled{opacity:.4}
+.btn-secondary{background:var(--card);color:var(--text);border:1px solid #475569}
+.btn-success{background:var(--success);color:#fff}.btn-danger{background:var(--danger);color:#fff}
+.card{background:var(--card);border-radius:14px;padding:14px;margin:10px 0;border:1px solid #334155}
+input{width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:var(--text);font-size:1rem;margin:6px 0}
+.goal{background:linear-gradient(90deg,#831843,#4c1d95);border:1px solid #f472b6;border-radius:10px;padding:8px;text-align:center;font-size:.82rem;margin-bottom:6px}
+.ranking{display:flex;gap:5px;overflow-x:auto;padding:2px 0 6px}
+.rank-chip{flex-shrink:0;background:var(--card);border-radius:10px;padding:6px 10px;border:2px solid #334155;min-width:100px;text-align:center;font-size:.72rem}
+.rank-chip.me{border-color:var(--accent);background:#831843}
+.rank-chip .money{color:var(--success);font-weight:800}
+.guide{background:#9d174d;border:1px solid #f472b6;border-radius:10px;padding:10px;text-align:center;font-weight:700;font-size:.88rem;margin-bottom:8px}
+.guide.wait{background:#1e293b;border-color:#475569;color:var(--muted)}
+.board-scroll{width:100%;overflow:auto;-webkit-overflow-scrolling:touch;border-radius:12px;border:3px solid #1e293b;background:#831843;margin-bottom:8px;max-height:42vh}
+.board-container{display:grid;grid-template-columns:repeat(11,1fr);grid-template-rows:repeat(11,1fr);width:640px;height:640px;background:#9d174d;margin:0 auto}
+.board-center{grid-column:2/11;grid-row:2/11;background:linear-gradient(160deg,#0f172a,#1e293b);border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;border:2px solid #334155;z-index:2}
+.board-center .title{font-size:1rem;color:var(--accent);font-weight:800}
+.dice{display:inline-block;width:42px;height:42px;margin:0 3px;background:#fff;color:#0f172a;border-radius:9px;font-size:1.3rem;font-weight:800;line-height:42px}
+.space{background:#f8fafc;color:#0f172a;font-size:.52rem;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;border:1px solid #64748b;overflow:hidden;position:relative;min-height:0}
+.space .sym{font-size:.65rem;font-weight:800}.space .price{font-size:.45rem;color:#475569}
+.space.corner{font-size:.56rem;font-weight:800;background:#e2e8f0}
+.space.chance{background:#fef3c7;color:#92400e}.space.community{background:#dbeafe;color:#1e40af}
+.space.station{background:#e0e7ff;color:#3730a3}.space.lab{background:#fce7f3;color:#9d174d}
+.space.current-highlight{box-shadow:inset 0 0 0 3px #f472b6;background:#fce7f3!important}
+.g-arit{border-top:5px solid #ef4444}.g-alg{border-top:5px solid #f59e0b}.g-geo{border-top:5px solid #22c55e}.g-est{border-top:5px solid #3b82f6}.g-num{border-top:5px solid #a855f7}
+.token{position:absolute;width:16px;height:16px;border-radius:50%;border:2px solid #fff;z-index:12;font-size:.55rem;font-weight:800;color:#fff;display:flex;align-items:center;justify-content:center;top:50%;left:50%;transform:translate(-50%,-50%)}
+.space-info{background:var(--card);border-radius:10px;padding:9px 11px;margin-bottom:6px;border:1px solid #334155;font-size:.82rem}
+.space-info .name{font-weight:800;color:var(--accent)}
+.positions{background:var(--card);border-radius:9px;padding:7px 9px;margin-bottom:6px;border:1px solid #334155;font-size:.78rem}
+.pos-row{display:flex;justify-content:space-between;padding:2px 0}.pos-row .pspace{color:var(--accent)}
+.log{background:#0f172a;border-radius:8px;padding:6px 8px;max-height:55px;overflow-y:auto;font-size:.7rem;color:var(--muted)}
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.92);display:flex;align-items:flex-end;justify-content:center;z-index:100}
+.modal{background:var(--card);border-radius:16px 16px 0 0;padding:16px;width:100%;max-width:480px;max-height:88dvh;overflow-y:auto}
+.modal h3{color:var(--accent);margin-bottom:8px}
+.options{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.option-btn{padding:12px;border-radius:10px;border:2px solid #334155;background:#0f172a;color:var(--text);font-size:.9rem;text-align:left}
+.option-btn.correct{border-color:var(--success);background:#14532d}.option-btn.wrong{border-color:var(--danger);background:#7f1d1d}
+.hidden{display:none!important}.flex{display:flex;gap:8px}.flex>*{flex:1}.mt-2{margin-top:10px}
+.info-box{background:#0f172a;border-radius:9px;padding:9px;font-size:.82rem;margin:7px 0;border-left:4px solid var(--accent)}
+.room-code{font-size:2rem;font-weight:900;letter-spacing:6px;text-align:center;color:var(--accent);padding:12px;background:#0f172a;border-radius:12px;margin:10px 0}
+.player-list div{padding:8px;background:#0f172a;border-radius:8px;margin:4px 0;font-size:.9rem}
+.status{text-align:center;font-size:.8rem;color:var(--muted);margin:6px 0}
+.hint{text-align:center;font-size:.7rem;color:var(--muted);margin:2px 0 6px}
+.fact{background:#9d174d;border-radius:8px;padding:8px;margin:6px 0;font-size:.8rem;border-left:4px solid var(--accent)}
+.eq-box{background:#0f172a;border-radius:10px;padding:12px;margin:8px 0;font-family:monospace;text-align:center}
+</style>
+</head>
+<body>
+
+<div id="screen-lobby" class="screen active">
+  <h1>📐 Matemápolis</h1>
+  <p style="text-align:center;color:var(--muted);font-size:.85rem">Multijugador · Matemáticas</p>
+  <div class="card">
+    <button class="btn" onclick="show('screen-create')">Crear sala</button>
+    <button class="btn btn-secondary" onclick="show('screen-join')">Unirse a sala</button>
+  </div>
+  <div class="card" style="font-size:.85rem;line-height:1.45;color:var(--muted)">
+    <b style="color:var(--accent)">Cómo jugar en varios móviles</b><br>
+    1. Un jugador crea la sala y comparte el código<br>
+    2. Los demás se unen con ese código<br>
+    3. El anfitrión inicia la partida
+  </div>
+</div>
+
+<div id="screen-create" class="screen">
+  <h1>Crear sala</h1>
+  <div class="card">
+    <label>Tu nombre</label>
+    <input id="host-name" value="Anfitrión" maxlength="12">
+    <label>Turnos máximos (0 = sin límite)</label>
+    <input type="number" id="host-turns" value="20" min="0" max="40">
+    <button class="btn" id="btn-create" onclick="createRoom()">Crear y esperar jugadores</button>
+    <button class="btn btn-secondary" onclick="show('screen-lobby')">← Volver</button>
+  </div>
+  <div id="create-status" class="status"></div>
+  <div id="room-info" class="hidden">
+    <div class="card">
+      <p style="text-align:center;color:var(--muted);font-size:.85rem">Comparte este código:</p>
+      <div class="room-code" id="room-code">----</div>
+      <div class="player-list" id="host-players"></div>
+      <button class="btn btn-success" id="btn-start" onclick="hostStartGame()" disabled>Empezar partida</button>
+    </div>
+  </div>
+</div>
+
+<div id="screen-join" class="screen">
+  <h1>Unirse</h1>
+  <div class="card">
+    <label>Tu nombre</label>
+    <input id="join-name" value="Jugador" maxlength="12">
+    <label>Código de sala</label>
+    <input id="join-code" placeholder="Ej: AB12" maxlength="6" style="text-transform:uppercase;letter-spacing:3px;font-size:1.2rem;text-align:center">
+    <button class="btn" id="btn-join" onclick="joinRoom()">Unirse</button>
+    <button class="btn btn-secondary" onclick="show('screen-lobby')">← Volver</button>
+  </div>
+  <div id="join-status" class="status"></div>
+</div>
+
+<div id="screen-game" class="screen">
+  <h1 style="font-size:1.15rem">Matemápolis</h1>
+  <div class="goal">Sala <span id="g-room"></span> · Puntaje = créditos + conc.×80</div>
+  <div class="ranking" id="ranking"></div>
+  <div class="guide" id="guide">Esperando...</div>
+  <p class="hint">Turno <span id="turn-count">1</span></p>
+  <div class="board-scroll">
+    <div class="board-container" id="board">
+      <div class="board-center">
+        <div class="title">📐</div>
+        <div style="font-size:.75rem;color:var(--muted)" id="turn-info">—</div>
+        <div><span class="dice" id="die1">?</span><span class="dice" id="die2">?</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="space-info"><div class="name" id="space-name">—</div><div id="space-desc" style="color:var(--muted);font-size:.78rem"></div></div>
+  <div class="positions"><div id="positions-list"></div></div>
+  <button class="btn hidden" id="btn-roll" onclick="sendAction({type:'roll'})">🎲 Tirar dados</button>
+  <button class="btn btn-secondary hidden" id="btn-end" onclick="sendAction({type:'endTurn'})">Terminar turno</button>
+  <div class="log" id="log"></div>
+</div>
+
+<div id="modal" class="modal-overlay hidden"><div class="modal" id="modal-content"></div></div>
+
+<script>
+window.addEventListener('DOMContentLoaded',function(){
+  const n=(localStorage.getItem('saas_studentName')||'').trim();
+  if(n){ const h=document.getElementById('host-name'), j=document.getElementById('join-name'); if(h)h.value=n.slice(0,12); if(j)j.value=n.slice(0,12); }
+});
+</script>
+<script>
+const BOARD=[
+{name:"INICIO",short:"INICIO",type:"go"},
+{name:"Fracción",short:"Frac.",type:"property",group:"arit",price:60,rent:12,key:"fraccion"},
+{name:"Porcentaje",short:"%",type:"property",group:"arit",price:60,rent:12,key:"porcentaje"},
+{name:"Problema",short:"✨",type:"chance"},
+{name:"Proporción",short:"Prop.",type:"property",group:"arit",price:80,rent:16,key:"proporcion"},
+{name:"Taller Arit.",short:"T.Ar",type:"station",price:150,rent:25},
+{name:"Potencias",short:"aⁿ",type:"property",group:"arit",price:100,rent:20,key:"potencias"},
+{name:"Raíz cuadrada",short:"√",type:"property",group:"arit",price:100,rent:20,key:"raiz"},
+{name:"Error",short:"⚠️",type:"community"},
+{name:"Variable",short:"x",type:"property",group:"alg",price:120,rent:24,key:"variable"},
+{name:"CÁRCEL",short:"CÁRCEL",type:"jail"},
+{name:"Ecuación",short:"Ecuac.",type:"property",group:"alg",price:140,rent:28,key:"ecuacion"},
+{name:"Polinomio",short:"Polin.",type:"property",group:"alg",price:140,rent:28,key:"polinomio"},
+{name:"Problema",short:"✨",type:"chance"},
+{name:"Factorizar",short:"Factor.",type:"property",group:"alg",price:160,rent:32,key:"factorizar"},
+{name:"Taller Álgebra",short:"T.Al",type:"station",price:150,rent:25},
+{name:"Perímetro",short:"Perím.",type:"property",group:"geo",price:180,rent:36,key:"perimetro"},
+{name:"Área",short:"Área",type:"property",group:"geo",price:180,rent:36,key:"area"},
+{name:"⚖️ Fórmula",short:"EQ",type:"equation"},
+{name:"EXAMEN",short:"EXAM",type:"lab"},
+{name:"PARQUEO",short:"LIBRE",type:"free"},
+{name:"Volumen",short:"Vol.",type:"property",group:"geo",price:200,rent:40,key:"volumen"},
+{name:"Pitágoras",short:"a²+b²",type:"property",group:"geo",price:200,rent:40,key:"pitagoras"},
+{name:"Problema",short:"✨",type:"chance"},
+{name:"Ángulo",short:"Ángulo",type:"property",group:"geo",price:220,rent:44,key:"angulo"},
+{name:"Taller Geo.",short:"T.Ge",type:"station",price:150,rent:25},
+{name:"Media",short:"Media",type:"property",group:"est",price:240,rent:48,key:"media"},
+{name:"Mediana",short:"Mediana",type:"property",group:"est",price:240,rent:48,key:"mediana"},
+{name:"Error",short:"⚠️",type:"community"},
+{name:"Moda",short:"Moda",type:"property",group:"est",price:260,rent:52,key:"moda"},
+{name:"¡A LA CÁRCEL!",short:"CÁRCEL!",type:"gotojail"},
+{name:"Probabilidad",short:"P(A)",type:"property",group:"est",price:280,rent:60,key:"probabilidad"},
+{name:"Número primo",short:"Primo",type:"property",group:"num",price:280,rent:60,key:"primo"},
+{name:"Problema",short:"✨",type:"chance"},
+{name:"Número entero",short:"Entero",type:"property",group:"num",price:300,rent:70,key:"entero"},
+{name:"Taller Núm.",short:"T.Nu",type:"station",price:150,rent:25},
+{name:"Racional",short:"Racional",type:"property",group:"num",price:320,rent:80,key:"racional"},
+{name:"MCM",short:"MCM",type:"property",group:"num",price:350,rent:90,key:"mcm"},
+{name:"⚖️ Fórmula",short:"EQ",type:"equation"},
+{name:"Ecuación 2º",short:"ax²+bx+c",type:"property",group:"alg",price:400,rent:100,key:"ecuacion"}
+];
+const GROUP_CLASS={arit:"g-arit",alg:"g-alg",geo:"g-geo",est:"g-est",num:"g-num"};
+const TOKEN_COLORS=["#f472b6","#a78bfa","#38bdf8","#f59e0b"];
+const FACTS={
+fraccion:"Parte de un todo. Numerador sobre denominador.",porcentaje:"Tanto por ciento de una cantidad.",
+proporcion:"Igualdad de dos razones.",potencias:"Multiplicar un número por sí mismo n veces.",
+raiz:"Número que multiplicado por sí mismo da a.",variable:"Símbolo que representa un valor desconocido.",
+ecuacion:"Igualdad con una o más incógnitas.",polinomio:"Suma de términos con potencias de una variable.",
+factorizar:"Expresar como producto de factores.",perimetro:"Longitud del contorno de una figura.",
+area:"Medida de la superficie.",volumen:"Espacio que ocupa un cuerpo en 3D.",
+pitagoras:"En un triángulo rectángulo: a² + b² = c².",angulo:"Apertura entre dos semirrectas.",
+media:"Suma de valores dividida entre el número de datos.",mediana:"Valor central ordenado.",
+moda:"Dato que más se repite.",probabilidad:"Favorables / posibles (entre 0 y 1).",
+primo:"Solo divisible por 1 y por sí mismo.",entero:"… -2, -1, 0, 1, 2 …",
+racional:"Se puede expresar como fracción p/q.",mcm:"Mínimo común múltiplo."
+};
+
+const Q={
+fraccion:[{q:"¿En 3/4, el 3 es el...?",o:["Denominador","Numerador","Cociente"],a:1}],
+porcentaje:[{q:"¿25% de 200?",o:["25","50","75"],a:1}],
+proporcion:[{q:"¿Si 2/3 = x/6, x = ?",o:["2","3","4"],a:2}],
+potencias:[{q:"¿2³ = ?",o:["6","8","9"],a:1}],
+raiz:[{q:"¿√9 = ?",o:["3","9","81"],a:0}],
+variable:[{q:"¿Qué es una variable?",o:["Número fijo","Símbolo de valor desconocido","Solo un resultado"],a:1}],
+ecuacion:[{q:"¿Si 2x = 10, x = ?",o:["2","5","10"],a:1}],
+polinomio:[{q:"¿Grado de 5x³ + x?",o:["1","2","3"],a:2}],
+factorizar:[{q:"¿Factorizar 2x + 4?",o:["2(x+2)","2x+2","x+4"],a:0}],
+perimetro:[{q:"¿Perímetro de cuadrado lado 5?",o:["10","15","20"],a:2}],
+area:[{q:"¿Área de rectángulo 4×3?",o:["7","12","14"],a:1}],
+volumen:[{q:"¿Volumen de cubo arista 2?",o:["4","6","8"],a:2}],
+pitagoras:[{q:"¿Teorema de Pitágoras?",o:["a+b=c","a²+b²=c²","a·b=c²"],a:1}],
+angulo:[{q:"¿Un ángulo recto mide?",o:["45°","90°","180°"],a:1}],
+media:[{q:"¿Media de 2, 4 y 6?",o:["3","4","5"],a:1}],
+mediana:[{q:"¿Mediana de 1, 3, 5?",o:["1","3","5"],a:1}],
+moda:[{q:"¿Moda de 2, 3, 3, 5?",o:["2","3","5"],a:1}],
+probabilidad:[{q:"¿P de cara en una moneda?",o:["0","1/2","1"],a:1}],
+primo:[{q:"¿Cuál es primo?",o:["4","9","7"],a:2}],
+entero:[{q:"¿Cuál es entero?",o:["1,5","-3","√2"],a:1}],
+racional:[{q:"¿0,5 es racional?",o:["No","Sí (1/2)","Nunca"],a:1}],
+mcm:[{q:"¿MCM de 4 y 6?",o:["2","12","24"],a:1}]
+};
+const GQ=[
+{q:"¿25% de 80?",o:["15","20","25"],a:1},
+{q:"¿Si 3x=12, x=?",o:["3","4","6"],a:1},
+{q:"¿Área de cuadrado lado 6?",o:["12","24","36"],a:2},
+{q:"¿Pitágoras?",o:["a+b=c","a²+b²=c²","a·b=c"],a:1},
+{q:"¿√16 = ?",o:["2","4","8"],a:1}
+];
+const EQ=[
+{q:"¿Área del rectángulo?",options:["lado×lado","base×altura","(base×altura)/2"],a:1},
+{q:"¿Pitágoras?",options:["a+b=c","a²+b²=c²","a²-b²=c"],a:1},
+{q:"¿Media aritmética?",options:["Valor más frecuente","Suma÷n","Valor central"],a:1},
+{q:"¿Área del triángulo?",options:["base×altura","(base×altura)/2","lado×3"],a:1},
+{q:"¿Si 2x+4=10, x=?",options:["2","3","4"],a:1}
+];
+const CHANCE=[{t:"+100 créditos",e:"money",v:100},{t:"Ve al Examen",e:"goto",v:19},{t:"Ve a INICIO +200",e:"goto",v:0},{t:"-50 créditos",e:"money",v:-50}];
+const COMMUNITY=[{t:"-50 créditos",e:"money",v:-50},{t:"Pierdes el turno",e:"skip"},{t:"Cárcel",e:"jail"},{t:"+100 créditos",e:"money",v:100}];
+
+let peer=null,conn=null,connections=[];
+let isHost=false,myId=null,myName='',roomCode='';
+let state=null,myPlayerIndex=-1,busy=false;
+
+function $(id){return document.getElementById(id)}
+function show(id){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));$(id).classList.add('active')}
+function log(m){const el=$('log');if(!el)return;const d=document.createElement('div');d.textContent=m;el.prepend(d);if(el.children.length>8)el.lastChild.remove()}
+function showModal(h){$('modal-content').innerHTML=h;$('modal').classList.remove('hidden')}
+function closeModal(){$('modal').classList.add('hidden')}
+function setGuide(t,w){const g=$('guide');if(g){g.textContent=t;g.className='guide'+(w?' wait':'')}}
+function score(p){return p.money+(p.concepts.length*80)}
+function genCode(){const c='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';for(let i=0;i<4;i++)s+=c[Math.floor(Math.random()*c.length)];return s}
+function getQ(key){if(key&&Q[key])return Q[key][Math.floor(Math.random()*Q[key].length)];return GQ[Math.floor(Math.random()*GQ.length)]}
+
+function createRoom(){
+  myName=$('host-name').value.trim()||'Anfitrión';
+  roomCode=genCode();isHost=true;
+  $('btn-create').disabled=true;$('create-status').textContent='Conectando...';
+  peer=new Peer('mate-'+roomCode,{debug:0});
+  peer.on('open',id=>{
+    myId=id;$('create-status').textContent='Sala lista';
+    $('room-code').textContent=roomCode;$('room-info').classList.remove('hidden');
+    state={players:[{name:myName,money:1500,position:0,jail:false,jailTurns:0,skip:false,concepts:[],properties:[]}],
+      currentPlayer:0,properties:{},turnNumber:1,maxTurns:parseInt($('host-turns').value)||0,canRoll:true,doublesCount:0,phase:'lobby',dice:[0,0]};
+    updateHostList();
+  });
+  peer.on('connection',c=>{
+    connections.push(c);
+    c.on('data',d=>onHostData(c,d));
+    c.on('close',()=>{connections=connections.filter(x=>x!==c);updateHostList()});
+  });
+  peer.on('error',e=>{$('create-status').textContent='Error: '+e.type;$('btn-create').disabled=false});
+}
+
+function updateHostList(){
+  $('host-players').innerHTML=state.players.map((p,i)=>`<div>${i+1}. ${p.name}${i===0?' (tú)':''}</div>`).join('');
+  $('btn-start').disabled=state.players.length<2;
+}
+
+function onHostData(c,data){
+  if(data.type==='join'){
+    if(state.phase!=='lobby'){c.send({type:'err',msg:'Partida ya empezó'});return}
+    if(state.players.length>=4){c.send({type:'err',msg:'Sala llena'});return}
+    const idx=state.players.length;
+    state.players.push({name:data.name,money:1500,position:0,jail:false,jailTurns:0,skip:false,concepts:[],properties:[]});
+    c.send({type:'joined',playerIndex:idx,players:state.players.map(p=>p.name)});
+    broadcast({type:'lobbyUpdate',players:state.players.map(p=>p.name)});
+    updateHostList();
+  } else if(data.type==='action') handleHostAction(data.playerIndex,data.action);
+}
+
+function broadcast(msg){connections.forEach(c=>{try{c.send(msg)}catch(e){}})}
+
+function joinRoom(){
+  myName=$('join-name').value.trim()||'Jugador';
+  roomCode=$('join-code').value.trim().toUpperCase();
+  if(roomCode.length<4){alert('Código inválido');return}
+  isHost=false;$('btn-join').disabled=true;$('join-status').textContent='Conectando...';
+  peer=new Peer({debug:0});
+  peer.on('open',id=>{
+    myId=id;conn=peer.connect('mate-'+roomCode,{reliable:true});
+    conn.on('open',()=>{conn.send({type:'join',name:myName});$('join-status').textContent='Esperando...'});
+    conn.on('data',onClientData);
+    conn.on('close',()=>$('join-status').textContent='Desconectado');
+  });
+  peer.on('error',()=>{$('join-status').textContent='No se encontró la sala';$('btn-join').disabled=false});
+}
+
+function onClientData(data){
+  if(data.type==='joined'){myPlayerIndex=data.playerIndex;$('join-status').textContent='¡Conectado! Esperando inicio... '+data.players.join(', ')}
+  else if(data.type==='err'){alert(data.msg);$('btn-join').disabled=false}
+  else if(data.type==='lobbyUpdate')$('join-status').textContent='Jugadores: '+data.players.join(', ')
+  else if(data.type==='state') applyState(data.state)
+  else if(data.type==='question') showQ(data)
+  else if(data.type==='equation') showEq(data)
+  else if(data.type==='card') showModal(`<h3>${data.title}</h3><p style="margin:12px 0">${data.text}</p><button class="btn" onclick="closeModal()">Ok</button>`)
+  else if(data.type==='buyOffer') showBuy(data)
+  else if(data.type==='gameOver') showOver(data.ranking)
+}
+
+function hostStartGame(){
+  if(state.players.length<2)return;
+  state.phase='playing';state.currentPlayer=0;state.canRoll=true;
+  buildBoard();show('screen-game');$('g-room').textContent=roomCode;myPlayerIndex=0;
+  broadcastState();render();setGuide('Turno de '+state.players[0].name);
+}
+
+function broadcastState(){broadcast({type:'state',state:JSON.parse(JSON.stringify(state))})}
+function applyState(s){const was=state&&state.phase==='playing';state=s;if(state.phase==='playing'){if(!was){buildBoard();show('screen-game');$('g-room').textContent=roomCode}render()}}
+function sendAction(a){if(isHost)handleHostAction(myPlayerIndex,a);else if(conn)conn.send({type:'action',playerIndex:myPlayerIndex,action:a})}
+
+function handleHostAction(pi,a){
+  if(state.phase!=='playing')return;
+  if(pi!==state.currentPlayer&&a.type!=='answer'&&a.type!=='buy'&&a.type!=='skipBuy')return;
+  if(a.type==='roll'){if(!state.canRoll||busy)return;doRoll()}
+  else if(a.type==='endTurn') hostEndTurn();
+  else if(a.type==='answer') resolveAnswer(pi,a);
+  else if(a.type==='buy') hostBuy(pi,a.pos);
+  else if(a.type==='skipBuy') finishAct();
+}
+
+function doRoll(){
+  const p=state.players[state.currentPlayer];
+  if(p.skip){p.skip=false;hostEndTurn();return}
+  const d1=1+Math.floor(Math.random()*6),d2=1+Math.floor(Math.random()*6);
+  state.dice=[d1,d2];
+  if(p.jail){
+    if(d1===d2){p.jail=false;p.jailTurns=0;state.canRoll=false;hostMove(d1+d2)}
+    else{p.jailTurns++;if(p.jailTurns>=3){p.money-=50;p.jail=false;p.jailTurns=0;state.canRoll=false;hostMove(d1+d2)}
+    else{state.canRoll=false;finishAct()}}
+    broadcastState();render();return;
+  }
+  if(d1===d2){state.doublesCount++;if(state.doublesCount>=3){toJail(state.currentPlayer);state.canRoll=false;finishAct();broadcastState();render();return}}
+  else state.doublesCount=0;
+  state.canRoll=false;hostMove(d1+d2);
+}
+
+function hostMove(steps){
+  busy=true;const p=state.players[state.currentPlayer];let left=steps;
+  function step(){
+    if(left<=0){busy=false;broadcastState();render();handleSpace(p.position);return}
+    p.position=(p.position+1)%40;if(p.position===0)p.money+=200;
+    left--;broadcastState();render();setTimeout(step,240);
+  }
+  step();
+}
+
+function handleSpace(pos){
+  const s=BOARD[pos],p=state.players[state.currentPlayer];
+  if(s.type==='gotojail'){toJail(state.currentPlayer);finishAct();broadcastState();render();return}
+  if(s.type==='chance'||s.type==='community'){
+    const deck=s.type==='chance'?CHANCE:COMMUNITY;
+    const card=deck[Math.floor(Math.random()*deck.length)];
+    broadcast({type:'card',title:s.type==='chance'?'✨ Problema':'⚠️ Error',text:card.t});
+    if(isHost) showModal(`<h3>${s.type==='chance'?'✨':'⚠️'}</h3><p style="margin:12px 0">${card.t}</p><button class="btn" onclick="closeModal()">Ok</button>`);
+    if(card.e==='money')p.money+=card.v;
+    else if(card.e==='goto'){if(card.v<p.position)p.money+=200;p.position=card.v}
+    else if(card.e==='jail')toJail(state.currentPlayer);
+    else if(card.e==='skip')p.skip=true;
+    finishAct();broadcastState();render();return;
+  }
+  if(s.type==='lab'||s.type==='equation'||((s.type==='property'||s.type==='station')&&state.properties[pos]===undefined)){
+    if(s.type==='equation'){
+      const eq=EQ[Math.floor(Math.random()*EQ.length)];
+      const payload={type:'equation',q:eq.q,options:eq.options,a:eq.a};
+      broadcast(payload);if(state.currentPlayer===myPlayerIndex)showEq(payload);else setGuide('Esperando respuesta...');
+    } else {
+      const q=getQ(s.key);
+      const payload={type:'question',q:q.q,options:q.o,a:q.a,isLab:s.type==='lab',pos:s.type==='lab'?null:pos,key:s.key};
+      broadcast(payload);if(state.currentPlayer===myPlayerIndex)showQ(payload);else setGuide('Esperando respuesta...');
+    }
+    return;
+  }
+  if((s.type==='property'||s.type==='station')&&state.properties[pos]!==undefined&&state.properties[pos]!==state.currentPlayer){
+    const rent=s.rent||25,owner=state.properties[pos];
+    if(p.money>=rent){p.money-=rent;state.players[owner].money+=rent}else p.money=0;
+    finishAct();broadcastState();render();return;
+  }
+  finishAct();broadcastState();render();
+}
+
+function resolveAnswer(pi,a){
+  if(pi!==state.currentPlayer)return;
+  const ok=a.selected===a.correct,p=state.players[pi];
+  if(a.isLab){if(ok)p.money+=150;else toJail(pi);finishAct();broadcastState();render();return}
+  if(a.isEq){if(ok)p.money+=120;finishAct();broadcastState();render();return}
+  if(ok&&a.pos!=null){
+    const s=BOARD[a.pos];
+    if(p.money>=s.price){
+      const payload={type:'buyOffer',pos:a.pos,price:s.price,rent:s.rent,name:s.name,key:s.key};
+      broadcast(payload);if(pi===myPlayerIndex)showBuy(payload);else setGuide('Esperando compra...');
+      return;
+    }
+  }
+  finishAct();broadcastState();render();
+}
+
+function hostBuy(pi,pos){
+  const p=state.players[pi],s=BOARD[pos];
+  if(p.money<s.price){finishAct();broadcastState();render();return}
+  p.money-=s.price;state.properties[pos]=pi;p.properties.push(pos);
+  if(s.key&&!p.concepts.includes(s.key))p.concepts.push(s.key);
+  finishAct();broadcastState();render();
+}
+
+function toJail(i){state.players[i].position=10;state.players[i].jail=true;state.players[i].jailTurns=0;state.doublesCount=0}
+function finishAct(){state.canRoll=state.doublesCount>0&&!state.players[state.currentPlayer].jail;broadcastState();render()}
+function hostEndTurn(){
+  state.doublesCount=0;state.currentPlayer=(state.currentPlayer+1)%state.players.length;
+  if(state.currentPlayer===0)state.turnNumber++;
+  if(state.maxTurns&&state.turnNumber>state.maxTurns){endGame();return}
+  state.canRoll=true;broadcastState();render();
+}
+function endGame(){
+  const ranking=[...state.players].map((p,i)=>({...p,sc:score(p)})).sort((a,b)=>b.sc-a.sc);
+  broadcast({type:'gameOver',ranking});showOver(ranking);
+}
+
+function showQ(d){
+  if(state.currentPlayer!==myPlayerIndex)return;
+  let h=`<h3>❓ Pregunta</h3><p style="margin:10px 0">${d.q}</p><div class="options">`;
+  d.options.forEach((o,i)=>h+=`<button class="option-btn" onclick="submitA(${i},${d.a},${d.isLab?1:0},${d.pos==null?'null':d.pos},0)">${o}</button>`);
+  h+=`</div>`;showModal(h);
+}
+function showEq(d){
+  if(state.currentPlayer!==myPlayerIndex)return;
+  let h=`<h3>⚖️ Fórmula</h3><div class="eq-box">${d.q}</div><div class="options">`;
+  d.options.forEach((o,i)=>h+=`<button class="option-btn" onclick="submitA(${i},${d.a},0,null,1)">${o}</button>`);
+  h+=`</div>`;showModal(h);
+}
+function submitA(sel,cor,isLab,pos,isEq){
+  document.querySelectorAll('.option-btn').forEach((b,i)=>{b.disabled=true;if(i===cor)b.classList.add('correct');if(i===sel&&sel!==cor)b.classList.add('wrong')});
+  setTimeout(()=>{closeModal();sendAction({type:'answer',selected:sel,correct:cor,isLab:!!isLab,pos,isEq:!!isEq})},sel===cor?800:1400);
+}
+function showBuy(d){
+  if(state.currentPlayer!==myPlayerIndex)return;
+  const fact=d.key&&FACTS[d.key]?`<div class="fact">💡 ${FACTS[d.key]}</div>`:'';
+  showModal(`<h3>✅ ¿Comprar?</h3><p><b>${d.name}</b></p>${fact}<div class="info-box">Precio ${d.price} ₡ · Renta ${d.rent}</div>
+    <div class="flex mt-2"><button class="btn btn-success" onclick="closeModal();sendAction({type:'buy',pos:${d.pos}})">Comprar</button>
+    <button class="btn btn-secondary" onclick="closeModal();sendAction({type:'skipBuy'})">No</button></div>`);
+}
+function showOver(r){
+  let h=`<h3>🏁 Fin</h3>`;
+  r.forEach((p,i)=>h+=`<div style="padding:8px;margin:4px 0;background:#0f172a;border-radius:8px;${i===0?'border:2px solid #f472b6':''}"><b>${i+1}. ${p.name}</b> ${i===0?'🏆':''}<br>${p.money} ₡ · ${p.concepts.length} conc. · <b>${p.sc} pts</b></div>`);
+  h+=`<button class="btn mt-2" onclick="location.reload()">Salir</button>`;showModal(h);
+  const me=(localStorage.getItem('saas_studentName')||'').trim();
+  const primary=r.find(p=>p.name===me)||r[myPlayerIndex]||r[0];
+  const key='matemapolis-multi-result-'+roomCode+'-'+(primary?primary.name:'')+'-'+(primary?primary.sc:0);
+  if(primary&&!sessionStorage.getItem(key)){sessionStorage.setItem(key,'sending');window.saasSubmitResult({module:'Matemápolis Multi',score:primary.sc||0,level:'partida',meta:{mode:'multijugador-remoto',room:roomCode,players:r.length,turns:state&&state.turnNumber||0,concepts:primary.concepts?primary.concepts.length:0}}).then(()=>sessionStorage.setItem(key,'sent')).catch(()=>sessionStorage.removeItem(key));}
+}
+
+function buildBoard(){
+  const board=$('board');board.querySelectorAll('.space,.token').forEach(el=>el.remove());
+  const gp=[];gp[0]=[11,1];for(let i=1;i<=9;i++)gp[i]=[11,i+1];gp[10]=[11,11];
+  for(let i=11;i<=19;i++)gp[i]=[10-(i-11),11];gp[20]=[1,11];
+  for(let i=21;i<=29;i++)gp[i]=[1,10-(i-21)];gp[30]=[1,1];
+  for(let i=31;i<=39;i++)gp[i]=[2+(i-31),1];
+  BOARD.forEach((s,i)=>{
+    const el=document.createElement('div');el.className='space';el.id='space-'+i;
+    if(['go','jail','free','gotojail'].includes(s.type))el.classList.add('corner');
+    if(s.type==='chance')el.classList.add('chance');if(s.type==='community')el.classList.add('community');
+    if(s.type==='station')el.classList.add('station');if(s.type==='lab'||s.type==='equation')el.classList.add('lab');
+    if(s.group)el.classList.add(GROUP_CLASS[s.group]);
+    el.innerHTML=s.type==='property'?`<span class="sym">${s.short}</span><span class="price">${s.price}</span>`:`<span class="sym">${s.short}</span>`;
+    el.style.gridRow=gp[i][0];el.style.gridColumn=gp[i][1];board.appendChild(el);
+  });
+}
+
+function render(){
+  if(!state)return;
+  const sorted=[...state.players].map((p,i)=>({...p,i})).sort((a,b)=>score(b)-score(a));
+  $('ranking').innerHTML=sorted.map((p,idx)=>`<div class="rank-chip ${p.i===state.currentPlayer?'me':''}"><div>${idx+1}. ${p.name}</div><div class="money">${p.money} ₡</div><div style="font-size:.65rem;color:var(--muted)">${p.concepts.length} · ${score(p)} pts</div></div>`).join('');
+  $('positions-list').innerHTML=state.players.map((p,i)=>`<div class="pos-row"><span>${i===state.currentPlayer?'👉 ':''}${p.name}${p.jail?' 🔒':''}</span><span class="pspace">${BOARD[p.position].name}</span></div>`).join('');
+  const p=state.players[state.currentPlayer],s=BOARD[p.position];
+  $('space-name').textContent=s.name;$('turn-info').textContent='Turno de '+p.name;
+  $('turn-count').textContent=state.turnNumber+(state.maxTurns?'/'+state.maxTurns:'');
+  if(state.dice){$('die1').textContent=state.dice[0]||'?';$('die2').textContent=state.dice[1]||'?'}
+  document.querySelectorAll('.token').forEach(t=>t.remove());
+  state.players.forEach((pl,pi)=>{
+    const sp=$('space-'+pl.position);if(!sp)return;
+    const t=document.createElement('div');t.className='token';t.style.background=TOKEN_COLORS[pi];t.textContent=pl.name[0].toUpperCase();
+    const ox=(pi%2)*5-2,oy=Math.floor(pi/2)*5-2;t.style.transform=`translate(calc(-50% + ${ox}px),calc(-50% + ${oy}px))`;sp.appendChild(t);
+  });
+  document.querySelectorAll('.space').forEach(s=>s.classList.remove('current-highlight'));
+  const cur=$('space-'+p.position);if(cur){cur.classList.add('current-highlight');cur.scrollIntoView({behavior:'smooth',block:'center',inline:'center'})}
+  const mine=state.currentPlayer===myPlayerIndex;
+  $('btn-roll').classList.toggle('hidden',!(mine&&state.canRoll));
+  $('btn-end').classList.toggle('hidden',!(mine&&!state.canRoll));
+  if(mine&&state.canRoll)setGuide('Tu turno: tira los dados');
+  else if(mine)setGuide('Tu turno');
+  else setGuide('Turno de '+p.name+'...',true);
+}
+</script>
+</body>
+</html>
