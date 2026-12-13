@@ -25,35 +25,8 @@ function findPublic() {
   return path.join(__dirname, 'public');
 }
 const PUBLIC = findPublic();
-const DB_PATH = path.join(__dirname, 'data', 'db.json');
-const DB_SEED_PATH = path.join(__dirname, 'db-template.json');
+const { initDb, loadDb, saveDb, isRemote } = require('./storage');
 
-function loadDb() {
-  if (!fs.existsSync(DB_PATH)) {
-    if (!fs.existsSync(DB_SEED_PATH)) throw new Error('Base de datos no inicializada');
-    fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-    fs.copyFileSync(DB_SEED_PATH, DB_PATH);
-  }
-  const db = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
-  // Compatibilidad con bases persistentes creadas antes de añadir sesiones y resultados.
-  if (!db.teachers || typeof db.teachers !== 'object' || Array.isArray(db.teachers)) db.teachers = {};
-  if (!db.sessions || typeof db.sessions !== 'object' || Array.isArray(db.sessions)) db.sessions = {};
-  if (!db.studentSessions || typeof db.studentSessions !== 'object' || Array.isArray(db.studentSessions)) db.studentSessions = {};
-  if (!Array.isArray(db.results)) db.results = [];
-  if (!db.classrooms || typeof db.classrooms !== 'object' || Array.isArray(db.classrooms)) db.classrooms = {};
-  if (!db.licenses || typeof db.licenses !== 'object' || Array.isArray(db.licenses)) db.licenses = {};
-  return db;
-}
-function saveDb(db) {
-  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  const serialized = JSON.stringify(db, null, 2);
-  try {
-    const backupDir = path.join(path.dirname(DB_PATH), 'backups'); fs.mkdirSync(backupDir, { recursive: true });
-    if (fs.existsSync(DB_PATH)) fs.copyFileSync(DB_PATH, path.join(backupDir, 'db-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json'));
-    const backups = fs.readdirSync(backupDir).filter(x => x.endsWith('.json')).sort(); while (backups.length > 10) fs.unlinkSync(path.join(backupDir, backups.shift()));
-  } catch (_) {}
-  fs.writeFileSync(DB_PATH, serialized);
-}
 function hashPw(pw, salt) {
   salt = salt || crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(String(pw), salt, 64).toString('hex');
@@ -141,11 +114,11 @@ function send(res, code, obj) {
   });
   res.end(body);
 }
-function auth(req, role) {
+async function auth(req, role) {
   const h = req.headers.authorization || '';
   const t = h.startsWith('Bearer ') ? h.slice(7) : '';
   if (!t) return null;
-  const db = loadDb();
+  const db = await loadDb();
   const sess = db.sessions[t];
   if (!sess || sess.expires < Date.now()) return null;
   if (role && sess.role !== role) return null;
@@ -172,7 +145,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const ip = req.socket.remoteAddress || 'unknown';
       if (!loginAllowed('admin:' + ip)) return send(res, 429, { error: 'Demasiados intentos. Espera unos minutos.' });
-      const db = loadDb();
+      const db = await loadDb();
       if (body.username !== db.admin.username || !verifyPw(body.password || '', db.admin.password_hash))
         return send(res, 401, { error: 'Credenciales incorrectas' });
       clearLoginAttempts('admin:' + ip);
@@ -184,7 +157,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/admin/change-password' && req.method === 'POST') {
-      const a = auth(req, 'admin');
+      const a = await auth(req, 'admin');
       if (!a) return send(res, 401, { error: 'No autorizado' });
       const body = await readBody(req);
       const current = String(body.currentPassword || '');
@@ -203,7 +176,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       if (!body.name || !body.email || !body.password || String(body.password).length < 6)
         return send(res, 400, { error: 'Datos incompletos' });
-      const db = loadDb();
+      const db = await loadDb();
       if (Object.values(db.teachers).some(x => x.email.toLowerCase() === body.email.toLowerCase()))
         return send(res, 409, { error: 'Correo ya registrado' });
       const id = uuid();
@@ -224,7 +197,7 @@ const server = http.createServer(async (req, res) => {
       const ip = req.socket.remoteAddress || 'unknown';
       const loginKey = 'teacher:' + ip;
       if (!loginAllowed(loginKey)) return send(res, 429, { error: 'Demasiados intentos. Espera unos minutos.' });
-      const db = loadDb();
+      const db = await loadDb();
       const entry = Object.values(db.teachers).find(x => x.email.toLowerCase() === (body.email || '').toLowerCase());
       if (!entry || !verifyPw(body.password || '', entry.password_hash))
         return send(res, 401, { error: 'Correo o contraseña incorrectos' });
@@ -237,25 +210,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/teacher/me' && req.method === 'GET') {
-      const a = auth(req, 'teacher');
+      const a = await auth(req, 'teacher');
       if (!a) return send(res, 401, { error: 'No autorizado' });
       const t = a.db.teachers[a.sess.teacherId];
       return send(res, 200, { teacher: publicTeacher(t), access: licenseActive(t) ? 'granted' : 'blocked' });
     }
 
     if (p === '/api/admin/teachers' && req.method === 'GET') {
-      const a = auth(req, 'admin');
+      const a = await auth(req, 'admin');
       if (!a) return send(res, 401, { error: 'No autorizado' });
       return send(res, 200, { teachers: Object.values(a.db.teachers).map(publicTeacher) });
     }
 
     if (p.startsWith('/api/admin/teachers/') && req.method === 'DELETE') {
-      const a=auth(req,'admin'); if(!a) return send(res,401,{error:'No autorizado'});
+      const a=await auth(req,'admin'); if(!a) return send(res,401,{error:'No autorizado'});
       const id=p.split('/')[4]; if(!a.db.teachers[id]) return send(res,404,{error:'Profesor no encontrado'});
       delete a.db.teachers[id]; Object.keys(a.db.sessions).forEach(k=>{if(a.db.sessions[k].teacherId===id) delete a.db.sessions[k]}); Object.keys(a.db.studentSessions).forEach(k=>{if(a.db.studentSessions[k].teacherId===id) delete a.db.studentSessions[k]}); a.db.results=(a.db.results||[]).filter(r=>r.teacherId!==id); saveDb(a.db); return send(res,200,{ok:true});
     }
     if (p.startsWith('/api/admin/teachers/') && p.endsWith('/password') && req.method === 'POST') {
-      const a = auth(req, 'admin');
+      const a = await auth(req, 'admin');
       if (!a) return send(res, 401, { error: 'No autorizado' });
       const id = p.split('/')[4];
       const t = a.db.teachers[id];
@@ -269,7 +242,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p.startsWith('/api/admin/teachers/') && p.endsWith('/activate') && req.method === 'POST') {
-      const a = auth(req, 'admin');
+      const a = await auth(req, 'admin');
       if (!a) return send(res, 401, { error: 'No autorizado' });
       const id = p.split('/')[4];
       const t = a.db.teachers[id];
@@ -284,7 +257,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p.startsWith('/api/admin/teachers/') && p.endsWith('/suspend') && req.method === 'POST') {
-      const a = auth(req, 'admin');
+      const a = await auth(req, 'admin');
       if (!a) return send(res, 401, { error: 'No autorizado' });
       const id = p.split('/')[4];
       const t = a.db.teachers[id];
@@ -294,7 +267,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/admin/teachers' && req.method === 'POST') {
-      const a = auth(req, 'admin');
+      const a = await auth(req, 'admin');
       if (!a) return send(res, 401, { error: 'No autorizado' });
       const body = await readBody(req);
       if (!body.name || !body.email || !body.password) return send(res, 400, { error: 'Faltan datos' });
@@ -317,7 +290,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/admin/backup' && req.method === 'GET') {
-      const a=auth(req,'admin'); if(!a) return send(res,401,{error:'No autorizado'});
+      const a=await auth(req,'admin'); if(!a) return send(res,401,{error:'No autorizado'});
       const backup=JSON.parse(JSON.stringify(a.db)); backup.sessions={}; backup.studentSessions={};
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="juegos-reto-respaldo.json"'}); return res.end(JSON.stringify(backup,null,2));
     }
@@ -325,7 +298,7 @@ const server = http.createServer(async (req, res) => {
       const classCode = (u.searchParams.get('classCode') || '').toUpperCase();
       const studentName = (u.searchParams.get('studentName') || '').trim().slice(0, 80);
       const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-      const db = loadDb();
+      const db = await loadDb();
       if (bearer && db.studentSessions[bearer]) {
         const sess=db.studentSessions[bearer];
         const t=db.teachers[sess.teacherId];
@@ -347,7 +320,7 @@ const server = http.createServer(async (req, res) => {
       const row={id:uuid(),teacherId:t.id,studentName:sess.studentName,module:String(body.module||'').slice(0,120),score:body.score??null,level:body.level??null,meta:body.meta||{},at:new Date().toISOString()}; db.results.push(row); if(db.results.length>5000) db.results=db.results.slice(-4000); saveDb(db); return send(res,200,{ok:true,resultId:row.id});
     }
     if (p === '/api/teacher/results' && req.method === 'GET') {
-      const a = auth(req, 'teacher');
+      const a = await auth(req, 'teacher');
       if (!a) return send(res, 401, { error: 'No autorizado' });
       const t=a.db.teachers[a.sess.teacherId];
       if(!licenseActive(t)) return send(res,403,{error:'Licencia inactiva'});
@@ -356,7 +329,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/teacher/settings' && req.method === 'POST') {
-      const a = auth(req, 'teacher');
+      const a = await auth(req, 'teacher');
       if (!a) return send(res, 401, { error: 'No autorizado' });
       const t = a.db.teachers[a.sess.teacherId];
       if (!licenseActive(t)) return send(res, 403, { error: 'Licencia inactiva' });
@@ -397,7 +370,14 @@ a{color:#38bdf8;display:block;margin:10px 0;font-size:1.1rem}</style></head><bod
   }
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log('Juegos de Reto — http://localhost:' + PORT);
-  console.log('Catálogo: http://localhost:' + PORT + '/catalogo.html');
+(async () => {
+  const storage = await initDb();
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log('Juegos de Reto — http://localhost:' + PORT);
+    console.log('Catálogo: http://localhost:' + PORT + '/catalogo.html');
+    console.log('Almacenamiento: ' + (storage.remote ? 'Supabase PostgreSQL' : 'archivo local'));
+  });
+})().catch(error => {
+  console.error('No se pudo inicializar el almacenamiento:', error);
+  process.exit(1);
 });
